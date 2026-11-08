@@ -1,24 +1,26 @@
 # mdview live preview for Sublime Text
 
-Edit Markdown in Sublime Text and see it render in the **mdview** preview window
-as you type — no saving required. Uses the same line-level diff + in-place block
-patching as mdview's built-in F3 split editor, so the preview never flickers or
-reloads. Cursor, click and selection are synced both ways.
+Edit Markdown in Sublime Text and see it render in the **mdview** / **mdpeek**
+preview window as you type — no saving required. Uses the same line-level
+diff + in-place block patching as the app's built-in F3 split editor, so the
+preview never flickers or reloads. Cursor, click and selection are synced both
+ways.
 
-> Live-push endpoints are a mdview **Pro** feature (the free/community build
-> returns 404 and the plugin stays idle). Get mdview from
-> [mdview.top](https://www.mdview.top/download) (international) or
-> [mdview.cn](https://www.mdview.cn/download.html) (Chinese).
+> Live-push endpoints are a **Pro** feature (the free/community build returns
+> 404 and the plugin stays idle). Get the Chinese build **mdview** from
+> [mdview.cn](https://www.mdview.cn/download.html), or the international
+> build **mdpeek** (formerly the international mdview; mdview.top now
+> redirects to mdpeek.net) from [mdpeek.net](https://www.mdpeek.net/download).
 
-**Requires** Sublime Text 4 (build 4107+) and a running mdview desktop app.
-No third-party Python dependencies.
+**Requires** Sublime Text 4 (build 4107+) and a running mdview (CN) or mdpeek
+(intl) desktop app. No third-party Python dependencies.
 
 ## Requirements
 
 - **Sublime Text 4** (build 4107+).
-- **mdview desktop app (Pro)** — this plugin renders nothing locally; it only
-  pushes the buffer to mdview's preview window. If mdview is not detected, the
-  plugin points you to the official download page.
+- **mdview (CN) / mdpeek (intl) desktop app (Pro)** — this plugin renders
+  nothing locally; it only pushes the buffer to the app's preview window. If
+  neither is detected, the plugin points you to the official download page.
 - No third-party Python dependencies; only the `urllib` / `threading` standard
   libraries are used.
 
@@ -46,16 +48,16 @@ Restart Sublime (or run `sublime_plugin.reload_plugin`) to activate.
 3. Saving (Ctrl+S) does not trigger a full reload: mdview recognizes the
    pushed-content echo and handles it silently.
 
-### mdview not installed?
+### mdview / mdpeek not installed?
 
-If mdview is not detected when you run the preview command, the plugin asks
+If neither app is detected when you run the preview command, the plugin asks
 whether to open the official download page. Install the **Pro** edition (live
 push is a Pro feature), then run the preview command again.
 
 The download page is routed by channel: Chinese OS UI language → CN build
-(mdview.cn), otherwise → international build (mdview.top). The two builds have
-fully independent config/payment/update channels; if the routing guesses wrong,
-override it with the `channel` setting.
+mdview (mdview.cn), otherwise → international build mdpeek (mdpeek.net). The
+two builds have fully independent config/payment/update channels; if the
+routing guesses wrong, override it with the `channel` setting.
 
 ### Position sync (two-way)
 
@@ -74,9 +76,10 @@ Disable with `sync_cursor` in the settings.
 
 ## How it works
 
-- Each mdview preview instance registers `{pid, port, token, md_file}` at
-  `%LOCALAPPDATA%\mdview\live\<port>.json`
-  (macOS: `~/.cache/mdview/live/`) on startup;
+- Each preview instance registers `{pid, port, token, md_file}` at
+  `%LOCALAPPDATA%\mdview\live\<port>.json` (CN mdview) or
+  `%LOCALAPPDATA%\mdpeek\live\<port>.json` (intl mdpeek) — on macOS the same
+  two folders under `~/.cache/` — on startup;
 - The plugin matches an instance by the current file path, verifies it with
   `GET /_live/ping`, then pushes the full buffer via `POST /_live/push` with
   the `x-mdview-token` header; mdview renders and broadcasts an SSE
@@ -92,11 +95,11 @@ your overrides):
 
 | Key | Default | Description |
 |---|---|---|
-| `mdview_path` | `""` | Path to the mdview executable; empty = auto-detect (on Windows: .md file association first, then registry InstallDir, common install dirs and PATH) |
+| `mdview_path` | `""` | Path to the mdview/mdpeek executable; empty = auto-detect (on Windows: .md file association first, then registry InstallDir, common install dirs and PATH) |
 | `debounce_ms` | `300` | Push throttle interval in ms (frame interval during continuous typing) |
 | `enabled` | `true` | Master switch for live push |
 | `sync_cursor` | `true` | Master switch for cursor/click/selection position sync |
-| `channel` | `"auto"` | mdview download channel: `auto` = Chinese OS UI language → CN build, otherwise → international build; force with `cn` / `intl` |
+| `channel` | `"auto"` | download channel: `auto` = Chinese OS UI language → CN build mdview, otherwise → international build mdpeek; force with `cn` / `intl` |
 | `debug_log` | `false` | Troubleshooting: write detailed push/cursor/selection sync logs to `<live dir>/plugin-debug.log` |
 
 ## Known limits
@@ -114,16 +117,18 @@ your overrides):
 
 # mdview Sublime Text 插件（中文说明）
 
-在 Sublime Text 中编辑 Markdown，mdview 预览窗口**边输入边无感刷新**——
-无需保存文件，效果与 mdview 内置 F3 分屏编辑一致（行级 diff + 原位换块，不整页刷新）。
+在 Sublime Text 中编辑 Markdown，mdview / mdpeek 预览窗口**边输入边无感刷新**——
+无需保存文件，效果与内置 F3 分屏编辑一致（行级 diff + 原位换块，不整页刷新）。
 
-> 实时推送端点为 mdview **Pro** 功能（社区版返回 404，插件静默待机）。
+> 实时推送端点为 **Pro** 功能（社区版返回 404，插件静默待机）。国际版已从
+> mdview 独立品牌为 **mdpeek**（mdview.top 已 301 到 mdpeek.net），本插件
+> 同时支持国内版 mdview 与国际版 mdpeek。
 
 ## 依赖
 
 - **Sublime Text 4**（build 4107+）。
-- **mdview 桌面版（Pro）**——本插件不自己渲染 Markdown，只把缓冲区推给
-  mdview 的预览窗口。未检测到 mdview 时会引导到官网下载页。
+- **mdview（国内版）/ mdpeek（国际版）桌面版（Pro）**——本插件不自己渲染
+  Markdown，只把缓冲区推给预览窗口。两者都未检测到时会引导到官网下载页。
 - 无第三方 Python 依赖，只用 `urllib` / `threading` 标准库。
 
 ## 安装
@@ -151,15 +156,16 @@ mklink /D "%APPDATA%\Sublime Text\Packages\mdview" "E:\Study\markdown\mdview\sub
 2. 正常编辑即可——输入即推（连续输入时每 300ms 出一帧），预览自动更新；
 3. 保存（Ctrl+S）不会触发整页刷新：mdview 识别「推送内容落盘」回声，静默处理。
 
-### 本机没装 mdview？
+### 本机没装 mdview / mdpeek？
 
-执行预览命令时若未检测到 mdview，插件会提示「本插件依赖 mdview 进行实时预览，
-需要从 mdview 官网下载安装 mdview，是否继续？」——确认后打开官网下载页，
-自行下载安装 **Pro 版**（实时推送是 Pro 功能）；装好后再次执行预览命令即可联动。
+执行预览命令时若两者都未检测到，插件会提示「本插件的实时预览依赖 mdview（或
+mdpeek）桌面版（Pro），需要从官网下载安装，是否继续？」——确认后打开对应版本的
+官网下载页，自行下载安装 **Pro 版**（实时推送是 Pro 功能）；装好后再次执行预览
+命令即可联动。
 
-下载页自动分流：OS 界面语言为中文 → 国内版（mdview.cn），否则 → 国际版
-（mdview.top）。两版配置/付费/更新通道完全独立，打开的版本不对可在设置里用
-`channel` 手动指定。
+下载页自动分流：OS 界面语言为中文 → 国内版 mdview（mdview.cn），否则 → 国际版
+mdpeek（mdpeek.net，原 mdview 国际版 mdview.top 已更名并 301 过去）。两版
+配置/付费/更新通道完全独立，打开的版本不对可在设置里用 `channel` 手动指定。
 
 ### 位置同步（双向）
 
@@ -174,8 +180,9 @@ mklink /D "%APPDATA%\Sublime Text\Packages\mdview" "E:\Study\markdown\mdview\sub
 
 ## 工作原理
 
-- mdview 每个预览实例启动时在 `%LOCALAPPDATA%\mdview\live\<port>.json`
-  （macOS `~/.cache/mdview/live/`）登记 `{pid, port, token, md_file}`；
+- 每个预览实例启动时在 `%LOCALAPPDATA%\mdview\live\<port>.json`（国内版）
+  或 `%LOCALAPPDATA%\mdpeek\live\<port>.json`（国际版，macOS 同款两目录在
+  `~/.cache/` 下）登记 `{pid, port, token, md_file}`；
 - 插件按当前文件路径匹配实例，`GET /_live/ping` 校验后带 `x-mdview-token`
   `POST /_live/push` 推送全文；mdview 渲染后广播 SSE `live-push`，
   前端复用 F3 的局部刷新链路完成无感更新；
@@ -188,11 +195,11 @@ mklink /D "%APPDATA%\Sublime Text\Packages\mdview" "E:\Study\markdown\mdview\sub
 
 | 键 | 默认 | 说明 |
 |---|---|---|
-| `mdview_path` | `""` | mdview 可执行文件路径，留空自动探测（Windows 优先取 .md 文件关联的打开方式，再走注册表 InstallDir、常见安装目录与 PATH） |
+| `mdview_path` | `""` | mdview / mdpeek 可执行文件路径，留空自动探测（Windows 优先取 .md 文件关联的打开方式，再走注册表 InstallDir、常见安装目录与 PATH） |
 | `debounce_ms` | `300` | 推送节流间隔（连续输入期间的出帧间隔） |
 | `enabled` | `true` | 实时推送总开关 |
 | `sync_cursor` | `true` | 光标/点击/选区位置同步总开关 |
-| `channel` | `"auto"` | mdview 下载通道：`auto` = OS 界面语言中文装国内版、其余装国际版；可强制 `cn` / `intl` |
+| `channel` | `"auto"` | 下载通道：`auto` = OS 界面语言中文装国内版 mdview、其余装国际版 mdpeek；可强制 `cn` / `intl` |
 | `debug_log` | `false` | 排查用：往 `<live 目录>/plugin-debug.log` 写推送/光标/选区同步详细日志 |
 
 ## 已知边界

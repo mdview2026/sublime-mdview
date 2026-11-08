@@ -2,11 +2,13 @@
 #
 # 在 Sublime Text 中编辑 Markdown 时，把【未保存】的缓冲区内容实时推送给本机
 # mdview 预览窗口，实现与 mdview F3 分屏编辑一致的「边输入边无感刷新」。
+# 同时支持国际版 mdpeek（原 mdview 国际版已独立品牌，官网 mdpeek.net）——
+# 协议完全一致，live session 目录按各自品牌名分居。
 #
 # 工作原理：
-#   每个 mdview 预览实例启动时在 live session 目录登记 <port>.json：
-#       Windows: %LOCALAPPDATA%\mdview\live\
-#       macOS:   ~/.cache/mdview/live/
+#   每个预览实例启动时在 live session 目录登记 <port>.json：
+#       Windows: %LOCALAPPDATA%\mdview\live\ 与 %LOCALAPPDATA%\mdpeek\live\
+#       macOS:   ~/.cache/mdview/live/ 与 ~/.cache/mdpeek/live/
 #   内容为 {"pid", "port", "token", "md_file", "version"}。
 #   本插件按当前文件路径匹配实例，GET /_live/ping 校验存活后，
 #   带 x-mdview-token POST /_live/push 推送全文；mdview 端复用其
@@ -54,14 +56,15 @@ CURSOR_DEBOUNCE_MS = 150   # 光标停驻 150ms 才推送（与内容防抖 300m
 CURSOR_SCAN_TTL = 3.0      # 无缓存会话时光标路径的实例发现间隔（秒）
 SSE_GIVE_UP = 10           # SSE 连续重连失败次数上限（约 20s），实例已退出
 
-# —— 需求 333：本机没有 mdview 时，引导前往官网自行下载安装 Pro 版 ——
+# —— 需求 333：本机没有 mdview/mdpeek 时，引导前往官网自行下载安装 Pro 版 ——
 # （不做自动下载/静默安装：用户拍板让安装发生在浏览器与安装器里。）
-# 下载页按通道分流：中文用户 → 国内版 mdview.cn，其余 → 国际版 mdview.top；
+# 下载页按通道分流：中文用户 → 国内版 mdview（mdview.cn），其余 → 国际版
+# mdpeek（mdpeek.net；原 mdview 国际版 mdview.top 已更名并 301 过去）；
 # 两版配置/付费/更新通道完全隔离（需求 200），装错版须卸载重装，
 # 故判定保守 + channel 设置可覆写。
 DOWNLOAD_PAGE = {
     'cn': 'https://www.mdview.cn/download.html',
-    'intl': 'https://www.mdview.top/download',
+    'intl': 'https://www.mdpeek.net/download',
 }
 
 
@@ -117,11 +120,25 @@ def _debounce_ms():
         return 300
 
 
-def _live_dir():
+def _live_dirs():
+    """live session 目录：国内版 mdview 与国际版 mdpeek 各一处（协议一致，
+    注册目录按品牌名分居——mdpeek 的 APP_DIR_NAME 就是 "mdpeek"），扫描全查。"""
     if os.name == 'nt':
         base = os.environ.get('LOCALAPPDATA') or os.environ.get('APPDATA') or ''
-        return os.path.join(base, 'mdview', 'live')
-    return os.path.join(os.path.expanduser('~'), '.cache', 'mdview', 'live')
+        return (os.path.join(base, 'mdview', 'live'),
+                os.path.join(base, 'mdpeek', 'live'))
+    cache = os.path.join(os.path.expanduser('~'), '.cache')
+    return (os.path.join(cache, 'mdview', 'live'),
+            os.path.join(cache, 'mdpeek', 'live'))
+
+
+def _live_dir():
+    """单个 live 目录（调试日志落点）：优先取实际存在的一处，都不存在则给
+    mdview 默认路径（目录缺失时 _dbg 写日志静默失败，无害）。"""
+    for d in _live_dirs():
+        if os.path.isdir(d):
+            return d
+    return _live_dirs()[0]
 
 
 def _norm(path):
@@ -144,13 +161,34 @@ def _http(method, url, token=None, payload=None, timeout=2.0):
     return urllib.request.urlopen(req, timeout=timeout)
 
 
+def _matches_path(entry, file_path):
+    """entry（session 文件 / `/_live/ping` 响应）是否指向这个文件。
+
+    需求 340 §2.6：tabs 模式下 `md_file` 只记**激活 tab** 的文档，窗口里其它
+    已开 tab 的文档在 `files[]` 里（ping 与注册表同款下发）。只认 `md_file`
+    会让「Sublime 编辑后台 tab 的文件」找不到会话——插件于是另起一个窗口，
+    req 8 的「自动激活对应 tab」永远走不到。`files[]` 缺席（老版本 exe）时
+    行为与旧版完全一致。
+    """
+    target = _norm(file_path)
+    md = entry.get('md_file')
+    if md and _norm(md) == target:
+        return True
+    files = entry.get('files')
+    if isinstance(files, (list, tuple)):
+        for f in files:
+            if isinstance(f, str) and _norm(f) == target:
+                return True
+    return False
+
+
 def _ping(entry, file_path):
     """校验 session 存活且仍预览同一文件；失败返回 False（调用方清理）。"""
     url = 'http://127.0.0.1:{0}/_live/ping'.format(entry['port'])
     try:
         resp = _http('GET', url, timeout=1.5)
         data = json.loads(resp.read().decode('utf-8'))
-        return data.get('ok') and _norm(data.get('path', '')) == _norm(file_path)
+        return bool(data.get('ok')) and _matches_path(data, file_path)
     except Exception:
         return False
 
@@ -164,37 +202,36 @@ def _version_key(s):
 
 
 def _scan_sessions(file_path):
-    """扫描 live 目录，找到预览 file_path 的存活实例；顺带清理死实例文件。
-    同一文件被多个实例同时预览时采信版本最高的（新旧 exe 混开同文档时，
-    避免栓在不支持新端点的旧实例上）。"""
-    live = _live_dir()
-    try:
-        names = os.listdir(live)
-    except OSError:
-        return None
-    target = _norm(file_path)
+    """扫描 live 目录（mdview + mdpeek 两处），找到预览 file_path 的存活实例；
+    顺带清理死实例文件。同一文件被多个实例同时预览时采信版本最高的
+    （新旧 exe 混开同文档时，避免栓在不支持新端点的旧实例上）。"""
     best = None
-    for name in names:
-        if not name.endswith('.json'):
-            continue
-        fpath = os.path.join(live, name)
+    for live in _live_dirs():
         try:
-            with open(fpath, 'r', encoding='utf-8') as f:
-                entry = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if _norm(entry.get('md_file', '')) != target:
-            continue
-        if _ping(entry, file_path):
-            if best is None or _version_key(entry.get('version')) \
-                    > _version_key(best.get('version')):
-                best = entry
-            continue
-        # 死实例（进程崩溃残留）→ 删除，下次不再尝试
-        try:
-            os.remove(fpath)
+            names = os.listdir(live)
         except OSError:
-            pass
+            continue
+        for name in names:
+            if not name.endswith('.json'):
+                continue
+            fpath = os.path.join(live, name)
+            try:
+                with open(fpath, 'r', encoding='utf-8') as f:
+                    entry = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if not _matches_path(entry, file_path):
+                continue
+            if _ping(entry, file_path):
+                if best is None or _version_key(entry.get('version')) \
+                        > _version_key(best.get('version')):
+                    best = entry
+                continue
+            # 死实例（进程崩溃残留）→ 删除，下次不再尝试
+            try:
+                os.remove(fpath)
+            except OSError:
+                pass
     return best
 
 
@@ -757,7 +794,8 @@ def _lang_zh():
 
 def _channel():
     """版本通道：channel 设置显式指定优先（cn/intl，自动判定误伤的逃生口）；
-    auto = OS 界面语言中文 → 国内版，否则国际版（与产品 GEO 分流一致）。"""
+    auto = OS 界面语言中文 → 国内版 mdview，否则国际版 mdpeek（与产品
+    GEO 分流一致）。"""
     pref = str(_settings().get('channel', 'auto') or 'auto').lower()
     if pref in ('cn', 'intl'):
         return pref
@@ -765,24 +803,27 @@ def _channel():
 
 
 def _offer_install():
-    """提示「依赖 mdview，是否前往官网下载」；确认后打开对应版本的下载页。
-    装好 mdview 后再次执行预览命令即可联动。"""
+    """提示「依赖 mdview/mdpeek，是否前往官网下载」；确认后打开对应版本的
+    下载页。装好后再次执行预览命令即可联动。"""
     ch = _channel()
+    product = 'mdpeek' if ch == 'intl' else 'mdview'
     tag = '国内版' if ch == 'cn' else '国际版'
     if sublime.yes_no_dialog(
-            'mdview live preview requires the mdview desktop app (Pro). '
+            'Live preview requires the %s desktop app (Pro edition). '
             'Download and install it from the official site now?\n'
-            '本插件依赖 mdview 进行实时预览，需要从 mdview 官网下载安装 mdview'
-            '（%s），是否继续？' % tag):
+            '本插件的实时预览依赖 %s 桌面版（Pro），需要从 %s 官网下载安装'
+            '（%s），是否继续？' % (product, product, product, tag)):
         webbrowser.open(DOWNLOAD_PAGE[ch])
 
 
 def _installed_exe(ch):
-    """注册表定位已安装的 mdview：InstallDir（国内版 mdview / 国际版 mdview-en，
+    """注册表定位已安装的 app：InstallDir（国内版 mdview / 国际版 mdpeek，
     WOW64 双视图都查——32 位 NSIS 写的键在 WOW6432Node）→ 默认目录。
-    只管通道定位、找不到返回 None——不回环调 _find_exe（_find_exe 已把它排在
-    assoc 之后、通用候选之前，回环会在未装 mdview 的机器上无限递归）。"""
-    product_id = 'mdview-en' if ch == 'intl' else 'mdview'
+    原 international mdview-en 已退役（更名 mdpeek，mdview.top 301 →
+    mdpeek.net），不再探测。只管通道定位、找不到返回 None——不回环调
+    _find_exe（_find_exe 已把它排在 assoc 之后、通用候选之前，回环会在
+    未装 mdview 的机器上无限递归）。"""
+    product_id = 'mdpeek' if ch == 'intl' else 'mdview'
     if os.name == 'nt':
         try:
             import winreg
@@ -799,14 +840,14 @@ def _installed_exe(ch):
                 finally:
                     key.Close()
                 if install_dir:
-                    exe = os.path.join(install_dir, 'mdview.exe')
+                    exe = os.path.join(install_dir, product_id + '.exe')
                     if os.path.exists(exe):
                         return exe
         except Exception:
             pass
     for base in (os.environ.get('ProgramFiles'), os.environ.get('ProgramW6432')):
         if base:
-            exe = os.path.join(base, product_id, 'mdview.exe')
+            exe = os.path.join(base, product_id, product_id + '.exe')
             if os.path.exists(exe):
                 return exe
     return None
@@ -817,7 +858,8 @@ def _find_exe_assoc():
 
     走 AssocQueryStringW 而非手读注册表——UserChoice/FileExts 残留键的优先级
     规则复杂（本仓库 issue-md-file-association.md 踩过），系统 API 一步到位。
-    仅当关联程序确实叫 mdview.exe 时才采信（关联到 VS Code 等则跳过走兜底）。
+    仅当关联程序确实是 mdview.exe / mdpeek.exe 时才采信（关联到 VS Code 等
+    则跳过走兜底）。
     """
     if os.name != 'nt':
         return None
@@ -832,7 +874,7 @@ def _find_exe_assoc():
         if hr != 0:
             return None
         exe = buf.value.strip()
-        if exe and os.path.basename(exe).lower() == 'mdview.exe' \
+        if exe and os.path.basename(exe).lower() in ('mdview.exe', 'mdpeek.exe') \
                 and os.path.exists(exe):
             return exe
     except Exception:
@@ -847,7 +889,7 @@ def _find_exe():
     assoc = _find_exe_assoc()
     if assoc:
         return assoc
-    # 需求 333：注册表 InstallDir（国内版 mdview / 国际版 mdview-en，双视图）
+    # 需求 333：注册表 InstallDir（国内版 mdview / 国际版 mdpeek，双视图）
     for ch in ('cn', 'intl'):
         exe = _installed_exe(ch)
         if exe:
@@ -857,23 +899,27 @@ def _find_exe():
         for env_var in ('PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA'):
             base = os.environ.get(env_var)
             if base:
-                for product_id in ('mdview', 'mdview-en'):
+                for product_id in ('mdview', 'mdpeek'):
                     candidates.append(
-                        os.path.join(base, product_id, 'mdview.exe'))
+                        os.path.join(base, product_id, product_id + '.exe'))
                     candidates.append(
-                        os.path.join(base, 'Programs', product_id, 'mdview.exe'))
+                        os.path.join(base, 'Programs', product_id,
+                                     product_id + '.exe'))
     else:
-        candidates = [
-            '/Applications/mdview.app/Contents/MacOS/mdview',
-            os.path.expanduser('~/Applications/mdview.app/Contents/MacOS/mdview'),
-        ]
+        candidates = []
+        for app in ('mdview', 'mdpeek'):
+            candidates.append(
+                '/Applications/{0}.app/Contents/MacOS/{0}'.format(app))
+            candidates.append(os.path.expanduser(
+                '~/{0}.app/Contents/MacOS/{0}'.format(app)))
     for c in candidates:
         if os.path.exists(c):
             return c
     # PATH 兜底
-    name = 'mdview.exe' if os.name == 'nt' else 'mdview'
-    for d in os.environ.get('PATH', '').split(os.pathsep):
-        p = os.path.join(d, name)
-        if os.path.exists(p):
-            return p
+    for app in ('mdview', 'mdpeek'):
+        name = app + ('.exe' if os.name == 'nt' else '')
+        for d in os.environ.get('PATH', '').split(os.pathsep):
+            p = os.path.join(d, name)
+            if os.path.exists(p):
+                return p
     return None
